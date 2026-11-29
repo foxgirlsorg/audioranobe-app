@@ -396,7 +396,7 @@ fun OAuthScreen(provider: String, mode: String) {
         } catch (e: Exception) { error = e.msg() }
     }
 
-    fun complete(res: OAuthCallbackRes) {
+    suspend fun complete(res: OAuthCallbackRes) {
         if (res.token != null && res.user != null) {
             auth.adoptSession(res.user)
             nav.replace(if (res.user.needs_setup) Routes.SETUP else Routes.HOME)
