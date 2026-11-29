@@ -33,6 +33,7 @@ class ApiError(
     message: String,
     val code: String? = null,
     val field: String? = null,
+    val totpTicket: String? = null,
 ) : Exception(message) {
     val isForbiddenWord get() = code == "forbidden_word"
     val isUnauthorized get() = status == 401
@@ -126,13 +127,15 @@ object Api {
                 var message = "Ошибка запроса (${r.code})"
                 var code: String? = null
                 var field: String? = null
+                var totpTicket: String? = null
                 try {
                     val obj = text?.takeIf { it.isNotBlank() }?.let { AppJson.parseToJsonElement(it).jsonObject }
                     obj?.get("error")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let { message = it }
                     code = obj?.get("code")?.jsonPrimitive?.content
                     field = obj?.get("field")?.jsonPrimitive?.content
+                    totpTicket = obj?.get("totp_ticket")?.jsonPrimitive?.content
                 } catch (_: Exception) {}
-                throw ApiError(r.code, message, code, field)
+                throw ApiError(r.code, message, code, field, totpTicket)
             }
             if (r.code == 204) return null
             return text

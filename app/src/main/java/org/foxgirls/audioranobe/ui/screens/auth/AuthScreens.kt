@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -340,6 +341,9 @@ private data class OAuthUrlRes(val url: String, val state: String)
 @Serializable
 private data class OAuthCallbackRes(val token: String? = null, val user: Me? = null, val ok: Boolean? = null, val identities: List<Identity>? = null)
 
+/** A callback that answered totp_required: resent with totp_code (link mode) or exchanged via the ticket (login). */
+private class PendingTotp(val path: String, val body: JsonObject, val ticket: String?)
+
 /**
  * The site hands the result back as audioranobe://oauth/callback/{provider}?code&state (provider sign-in)
  * or audioranobe://oauth/session?handoff= (the browser's existing account); MainActivity drops it here.
@@ -362,6 +366,9 @@ fun OAuthScreen(provider: String, mode: String) {
     var url by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var finishing by remember { mutableStateOf(false) }
+    var pendingTotp by remember { mutableStateOf<PendingTotp?>(null) }
+    var totp by remember { mutableStateOf("") }
+    var totpError by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val returned by OAuthReturn.result.collectAsStateWithLifecycle()
 
@@ -389,21 +396,54 @@ fun OAuthScreen(provider: String, mode: String) {
         } catch (e: Exception) { error = e.msg() }
     }
 
+    fun complete(res: OAuthCallbackRes) {
+        if (res.token != null && res.user != null) {
+            auth.adoptSession(res.user)
+            nav.replace(if (res.user.needs_setup) Routes.SETUP else Routes.HOME)
+        } else {
+            auth.refresh()
+            toast("Аккаунт привязан")
+            nav.replace(Routes.settings("security"))
+        }
+    }
+
     fun finish(path: String, body: JsonObject) {
         if (finishing) return
         finishing = true
         scope.launch {
             try {
-                val res = Api.post<OAuthCallbackRes>(path, body)
-                if (res.token != null && res.user != null) {
-                    auth.adoptSession(res.user)
-                    nav.replace(if (res.user.needs_setup) Routes.SETUP else Routes.HOME)
+                complete(Api.post<OAuthCallbackRes>(path, body))
+            } catch (e: Exception) {
+                if (e is ApiError && e.code == "totp_required") {
+                    pendingTotp = PendingTotp(path, body, e.totpTicket)
+                    totpError = ""
+                    finishing = false
+                } else { error = e.msg(); finishing = false }
+            }
+        }
+    }
+
+    fun submitTotp() {
+        val pending = pendingTotp ?: return
+        val code = totp.trim()
+        if (code.isEmpty()) { totpError = "Введите код из приложения"; return }
+        if (finishing) return
+        finishing = true
+        totpError = ""
+        scope.launch {
+            try {
+                val ticket = pending.ticket
+                val res = if (ticket != null) {
+                    Api.post<OAuthCallbackRes>("/auth/oauth/totp", buildJsonObject { put("ticket", ticket); put("totp_code", code) })
                 } else {
-                    auth.refresh()
-                    toast("Аккаунт привязан")
-                    nav.replace(Routes.settings("security"))
+                    Api.post<OAuthCallbackRes>(pending.path, JsonObject(pending.body + ("totp_code" to JsonPrimitive(code))))
                 }
-            } catch (e: Exception) { error = e.msg(); finishing = false }
+                complete(res)
+            } catch (e: Exception) {
+                totpError = e.msg()
+                totp = ""
+                finishing = false
+            }
         }
     }
 
@@ -425,6 +465,12 @@ fun OAuthScreen(provider: String, mode: String) {
     val err = error
     val u = url
     when {
+        pendingTotp != null -> AuthCard("Вход", "в аккаунт", formError = totpError) {
+            ArTextField(totp, { totp = it.take(9) }, label = "Код из приложения-аутентификатора", placeholder = "000000", keyboardType = KeyboardType.Number, imeAction = ImeAction.Done, onImeAction = { submitTotp() }, hint = "Нет доступа к приложению? Введите один из запасных кодов вместо этого.")
+            Spacer(Modifier.height(6.dp))
+            ArButton(if (finishing) "Проверяем…" else "Подтвердить", { submitTotp() }, kind = ButtonKind.Primary, fullWidth = true, busy = finishing)
+            AltLink("Отмена", { nav.back() }, modifier = Modifier.fillMaxWidth())
+        }
         err != null -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
             EmptyState("Не удалось войти", err, Lucide.ShieldAlert) { ArButton("Вернуться ко входу", { nav.replace(Routes.LOGIN) }, kind = ButtonKind.Primary) }
         }
