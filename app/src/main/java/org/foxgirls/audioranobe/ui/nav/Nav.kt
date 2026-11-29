@@ -57,6 +57,8 @@ val LocalNav = staticCompositionLocalOf<AppNav> { error("no nav") }
 object Links {
     val site: String get() = Api.siteUrl
 
+    private val OPENABLE_SCHEMES = setOf("http", "https", "mailto", "tel")
+
     fun isSiteUrl(url: String): Boolean {
         val u = url.trim()
         if (u.startsWith("/")) return true
@@ -84,6 +86,10 @@ object Links {
     fun external(context: Context, url: String) {
         try {
             val uri = Uri.parse(if (url.startsWith("http")) url else "https://$url")
+            if (uri.scheme !in OPENABLE_SCHEMES) {
+                toastError("Не удалось открыть ссылку")
+                return
+            }
             if (uri.scheme == "mailto" || uri.scheme == "tel") {
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return
@@ -96,7 +102,9 @@ object Links {
             tab.launchUrl(context, uri)
         } catch (e: Exception) {
             try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val safe = Uri.parse(if (url.startsWith("http")) url else "https://$url")
+                if (safe.scheme !in OPENABLE_SCHEMES) throw IllegalArgumentException()
+                context.startActivity(Intent(Intent.ACTION_VIEW, safe).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (e2: Exception) {
                 toastError("Не удалось открыть ссылку")
             }
